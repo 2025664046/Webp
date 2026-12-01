@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>방명록</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+  <style>
+    body { font-family: 'Pretendard', sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+
+  <div class="max-w-2xl mx-auto px-4 py-12">
+    <!-- 헤더 -->
+    <header class="text-center mb-10">
+      <span class="inline-block px-3 py-1 text-xs font-semibold text-indigo-600 bg-indigo-50 rounded-full mb-3">
+        Google Sheets Powered
+      </span>
+      <h1 class="text-3xl font-bold tracking-tight text-slate-900">방명록 남기기</h1>
+      <p class="text-slate-500 mt-2 text-sm">따뜻한 응원과 흔적을 남겨주세요. 작성된 글은 실시간으로 기록됩니다.</p>
+    </header>
+
+    <!-- 작성 폼 카드 -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-6 mb-8">
+      <form id="guestbookForm" class="space-y-4">
+        <div class="flex flex-col sm:flex-row gap-3">
+          <!-- 이모지 선택 -->
+          <div>
+            <label class="block text-xs font-medium text-slate-500 mb-1">기분</label>
+            <select id="emoji" class="w-full sm:w-20 h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="😊">😊</option>
+              <option value="🎉">🎉</option>
+              <option value="🔥">🔥</option>
+              <option value="💡">💡</option>
+              <option value="❤️">❤️</option>
+              <option value="🍀">🍀</option>
+            </select>
+          </div>
+
+          <!-- 닉네임 입력 -->
+          <div class="flex-1">
+            <label for="nickname" class="block text-xs font-medium text-slate-500 mb-1">닉네임</label>
+            <input
+              type="text"
+              id="nickname"
+              maxlength="20"
+              required
+              placeholder="이름 또는 닉네임 (최대 20자)"
+              class="w-full h-11 px-4 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+            />
+          </div>
+        </div>
+
+        <!-- 메시지 입력 -->
+        <div>
+          <div class="flex justify-between items-center mb-1">
+            <label for="message" class="block text-xs font-medium text-slate-500">메시지</label>
+            <span id="charCount" class="text-xs text-slate-400">0 / 300</span>
+          </div>
+          <textarea
+            id="message"
+            rows="3"
+            maxlength="300"
+            required
+            placeholder="방명록 내용을 자유롭게 작성해주세요..."
+            class="w-full p-4 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm resize-none"
+          ></textarea>
+        </div>
+
+        <button
+          type="submit"
+          id="submitBtn"
+          class="w-full h-11 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 text-white font-medium rounded-xl transition flex items-center justify-center gap-2 text-sm shadow-sm"
+        >
+          <span>방명록 등록하기</span>
+        </button>
+      </form>
+    </section>
+
+    <!-- 목록 상단 바 -->
+    <div class="flex items-center justify-between mb-4 px-1">
+      <h2 class="text-sm font-semibold text-slate-700">
+        전체 메시지 <span id="totalCount" class="text-indigo-600 ml-1">0</span>
+      </h2>
+      <button
+        id="refreshBtn"
+        type="button"
+        class="text-xs text-slate-500 hover:text-indigo-600 flex items-center gap-1 transition"
+      >
+        ↻ 새로고침
+      </button>
+    </div>
+
+    <!-- 방명록 리스트 영역 -->
+    <section id="guestbookList" class="space-y-3">
+      <!-- 로딩 스켈레톤 -->
+      <div class="bg-white p-5 rounded-2xl border border-slate-200/60 animate-pulse space-y-2">
+        <div class="h-4 bg-slate-200 rounded w-1/4"></div>
+        <div class="h-4 bg-slate-100 rounded w-3/4"></div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    // =========================================================================
+    // [필수 설정] 구글 Apps Script 배포 후 발급받은 '웹 앱 URL'을 아래에 붙여넣으세요.
+    // =========================================================================
+    const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxRvtuqDbVJ1OCZGrfEL7oP93i8tgx8ZKHyDNyo5MpsCScGlCC7wXsbu8nN_-C3JqpA0Q/exec';
+
+    const form = document.getElementById('guestbookForm');
+    const submitBtn = document.getElementById('submitBtn');
+    const refreshBtn = document.getElementById('refreshBtn');
+    const listContainer = document.getElementById('guestbookList');
+    const totalCountEl = document.getElementById('totalCount');
+    const messageInput = document.getElementById('message');
+    const charCountEl = document.getElementById('charCount');
+
+    // 글자 수 카운터
+    messageInput.addEventListener('input', () => {
+      charCountEl.textContent = `${messageInput.value.length} / 300`;
+    });
+
+    // XSS 방지용 이스케이프 함수
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
+    }
+
+    // 방명록 목록 불러오기 (GET)
+    async function fetchGuestbook() {
+      if (!SCRIPT_URL || SCRIPT_URL.includes('여기에_')) {
+        listContainer.innerHTML = `
+          <div class="bg-amber-50 border border-amber-200 text-amber-800 p-5 rounded-2xl text-sm leading-relaxed">
+            <strong>⚠️ 연동 설정이 필요합니다:</strong><br/>
+            <code>index.html</code> 파일 상단의 <code>SCRIPT_URL</code> 변수에 구글 Apps Script 웹 앱 URL을 입력해주세요.
+          </div>`;
+        return;
+      }
+
+      try {
+        const response = await fetch(SCRIPT_URL);
+        const result = await response.json();
+
+        if (result.status === 'success') {
+          renderList(result.data);
+        } else {
+          throw new Error(result.message);
+        }
+      } catch (err) {
+        listContainer.innerHTML = `
+          <div class="bg-red-50 border border-red-200 text-red-700 p-4 rounded-2xl text-sm">
+            데이터를 불러오지 못했습니다. Apps Script 배포 권한이 '모든 사용자(Anyone)'인지 확인해주세요.
+          </div>`;
+      }
+    }
+
+    // 화면 렌더링
+    function renderList(items) {
+      totalCountEl.textContent = items.length;
+
+      if (items.length === 0) {
+        listContainer.innerHTML = `
+          <div class="text-center py-12 bg-white rounded-2xl border border-dashed border-slate-300 text-slate-400 text-sm">
+            아직 등록된 방명록이 없습니다. 첫 번째 주인공이 되어보세요!
+          </div>`;
+        return;
+      }
+
+      listContainer.innerHTML = items.map(item => `
+        <article class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200/70 transition hover:border-indigo-200">
+          <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center gap-2">
+              <span class="text-xl">${escapeHtml(item.emoji)}</span>
+              <span class="font-semibold text-slate-900 text-sm">${escapeHtml(item.nickname)}</span>
+            </div>
+            <time class="text-xs text-slate-400">${escapeHtml(item.createdAt)}</time>
+          </div>
+          <p class="text-slate-700 text-sm leading-relaxed whitespace-pre-line break-words">${escapeHtml(item.message)}</p>
+        </article>
+      `).join('');
+    }
+
+    // 방명록 등록하기 (POST)
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+
+      const nickname = document.getElementById('nickname').value.trim();
+      const emoji = document.getElementById('emoji').value;
+      const message = messageInput.value.trim();
+
+      if (!nickname || !message) return;
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = '시트에 저장하는 중...';
+
+      try {
+        // Apps Script CORS 정책 우회를 위해 Content-Type을 text/plain으로 전송
+        const response = await fetch(SCRIPT_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ nickname, emoji, message })
+        });
+
+        const result = await response.json();
+
+        if (result.status === 'success') {
+          form.reset();
+          charCountEl.textContent = '0 / 300';
+          await fetchGuestbook(); // 목록 즉시 갱신
+        } else {
+          alert('등록 실패: ' + result.message);
+        }
+      } catch (err) {
+        alert('네트워크 오류가 발생했습니다. URL 설정을 확인해주세요.');
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '방명록 등록하기';
+      }
+    });
+
+    refreshBtn.addEventListener('click', fetchGuestbook);
+
+    // 초기 로드
+    fetchGuestbook();
+  </script>
+</body>
+</html>
